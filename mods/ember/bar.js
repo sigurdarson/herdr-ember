@@ -70,9 +70,9 @@ export class Bar {
       .child(div().flex_1())
       .when(Boolean(cwd) && !space?.machine, el => el.child(ghost(t, "open-folder", icon("folder-open", 15), "Open folder in Finder",
         () => exec(window()?.platform === "macos" ? "open" : "xdg-open", [cwd]))))
-      .when(Boolean(g), el => el.child(outlined(t, "commit-btn", [
+      .when(Boolean(g?.changed), el => el.child(outlined(t, "commit-btn", [
         icon("commit", 14).text_color(t.muted), div().child("Commit"),
-        ...(g.changed ? [div().text_size(11).text_color(t.dim).child(String(g.changed))] : []),
+        div().text_size(11).text_color(t.dim).child(String(g.changed)),
       ], () => showPanel("changes"), "Review changes and commit")))
       .when(!open, el => el.child(ghost(t, "show-panel", chrome("panel-right", 15), "Show panel", () => showPanel("changes"))));
   }

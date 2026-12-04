@@ -15,7 +15,7 @@ A quiet, near-black layout for the [Herdr](https://herdr.dev) app, with a warm p
 - Footer: open a folder as a new workspace, create a git worktree, pick a machine, help and settings.
 
 **Centre**
-- A title row with the sidebar toggle, the tab's name, its workspace, the git branch and a `···` menu. On the right: open the folder in Finder, a **Commit** button that opens the Changes panel, and a button to bring the right panel back when it's hidden.
+- A title row with the sidebar toggle, the tab's name, its workspace, the git branch and a `···` menu. On the right: open the folder in Finder, a **Commit** button (shown when there are changes) that opens the Changes panel, and a button to bring the right panel back when it's hidden.
 - A thin row of rounded tabs with status marks, a **+** for new tabs and agents, and split right / split down buttons. Scroll over it to switch tabs.
 - A status row along the bottom: the machine, the branch (with ahead/behind and changed files), how many agents are running and working, and how many need you. The focused program and its folder sit on the right. Every item is clickable.
 

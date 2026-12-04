@@ -345,7 +345,7 @@ export default class Changes extends View {
             .child(div().flex_none().text_size(12).text_color(t.muted).child(this.base))))
         .when(!this.branch, el => el.child(muted(this.error || (this.loading ? "Loading…" : "No repository")))))
       // All changes +N -M   ⟳
-      .when(Boolean(this.root), root => root.child(h_flex().h(30).flex_none().px(12).gap(8).items_center().border_b(1).border_color(t.border)
+      .when(Boolean(this.root) && this.files.length > 0, root => root.child(h_flex().h(30).flex_none().px(12).gap(8).items_center().border_b(1).border_color(t.border)
         .child(div().text_size(12).text_color(t.muted).child("All changes"))
         .child(div().text_size(11.5).text_color(t.ansi2).child(`+${add}`))
         .child(div().text_size(11.5).text_color(t.ansi1).child(`-${del}`))
