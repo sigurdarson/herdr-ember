@@ -2,12 +2,12 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { closeOverlay, props, setShared, shared, spaces } from "herdr";
-import { chrome } from "./common.js";
+import { chrome, groupKey } from "./common.js";
 
 const DEFAULTS = { sort: "manual", settled: false, idle: true, git: true, folded: [] };
 export const view = () => ({ ...DEFAULTS, ...(shared("ember.view") ?? {}) });
 export const setView = (patch) => setShared("ember.view", { ...view(), ...patch });
-export const changedView = () => { const v = view(); return v.sort !== "manual" || v.settled || !v.idle || !v.git; };
+export const changedView = () => { const v = view(); return v.sort !== "manual" || v.settled || !v.idle; };
 
 export function toggleFold(id) {
   const folded = new Set(view().folded);
@@ -31,7 +31,7 @@ export class ViewMenu {
       .child(div().flex_1().truncate().child(label))
       .when(checked, el => el.child(chrome("check", 14).text_color(t.accent)));
     const sep = () => div().mx(7).my(4).h(1).bg(t.border);
-    const ids = spaces().map(s => s.id);
+    const ids = [...new Set(spaces().map(s => groupKey(s)))];
     return v_flex().id("ember-view-menu").track_focus(this.handle).w_full().p(5).text_size(12.8)
       .on_key_down((e, cx) => { if (e.key === "escape") { close(); cx.stop_propagation(); } })
       .child(heading("Sort workspaces"))
@@ -41,7 +41,6 @@ export class ViewMenu {
       .child(heading("Show"))
       .child(row("v-idle", "Idle tabs", v.idle, () => setView({ idle: !v.idle })))
       .child(row("v-settled", "Settled tabs", v.settled, () => setView({ settled: !v.settled })))
-      .child(row("v-git", "Git details", v.git, () => setView({ git: !v.git })))
       .child(sep())
       .child(row("v-collapse", "Collapse all", false, () => setView({ folded: ids }), false))
       .child(row("v-expand", "Expand all", false, () => setView({ folded: [] }), false))

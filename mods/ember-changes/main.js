@@ -4,7 +4,21 @@
 // collapsible Commits list (git log -n 25).
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar, v_virtual_list } from "gpui-base";
-import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, props } from "herdr";
+import { spaces, panes, focused, exec, hc, knownAgents, readTextFile, run, watchFolder, theme, settings, window, props, openOverlay, setShared, shared } from "herdr";
+
+// What the Git bar's buttons ask the worktree's agent. Repos differ (commit styles, PR templates,
+// strict CI), so the agent is told to find and follow this repo's own rules rather than guess.
+const RULES = "Follow this repository's own conventions: read CONTRIBUTING.md, AGENTS.md or CLAUDE.md and the docs they point to, match the style of recent history (git log), and respect any commitlint, husky, lefthook or pre-commit setup — never bypass hooks with --no-verify.";
+const CHECKS = "Before pushing, run the checks CI will run (look in .github/workflows and the project's scripts: lint, format, typecheck, tests, build) and fix any failures, so CI passes.";
+export const ASKS = {
+  commit: (b) => `Commit the current changes on ${b.branch} and push them. ${RULES} Write the commit message in this repo's style (for example Conventional Commits if that's what it uses), and split unrelated changes into separate commits. ${CHECKS} Then push, setting the upstream if the branch has none.`,
+  push: (b) => `Push ${b.branch} to origin, setting the upstream if it has none. ${CHECKS} ${RULES}`,
+  // For a pull request in trouble: failing checks, conflicts, or changes requested.
+  fix: (b) => `The CI checks on pull request #${b.pr} (${b.branch}) are failing. Find out why: list them with \`gh pr checks ${b.pr}\`, then read the failed jobs' logs with \`gh run view <run-id> --log-failed\`. Fix the cause (not the symptom; don't skip or disable checks), run the same checks locally until they pass, then commit and push. ${RULES}`,
+  conflicts: (b) => `Pull request #${b.pr} (${b.branch}) has merge conflicts with ${b.base}. Bring ${b.base} into this branch the way this repo prefers (merge or rebase), and resolve every conflict carefully, keeping both sides' intent. ${CHECKS} Then push (if you rebased, push with --force-with-lease). ${RULES}`,
+  comments: (b) => `Reviewers requested changes on pull request #${b.pr} (${b.branch}). Read the review and its comments (\`gh pr view ${b.pr} --comments\`, and inline ones with \`gh api repos/{owner}/{repo}/pulls/${b.pr}/comments\`), and address each one. ${CHECKS} Then commit and push, and tell me briefly what you changed for each comment. ${RULES}`,
+  pr: (b) => `Create a pull request for ${b.branch} into ${b.base} from the terminal with \`gh pr create --base ${b.base} --title ... --body ...\` — don't use --web or open a browser. ${RULES} Use the repo's pull request template if there is one (.github/pull_request_template.md or .github/PULL_REQUEST_TEMPLATE/) and fill in every section; match the title style of recently merged PRs (gh pr list --state merged --limit 10) and any title rules CI enforces. Make sure the branch is pushed first. ${CHECKS} Reply with the PR's URL.`,
+};
 
 // The panels share data in one VM, but their host tasks belong to separate copies.
 const scans = globalThis[Symbol.for("herdr.repoStatus.v2")] ??= new Map();
@@ -223,6 +237,16 @@ export default class Changes extends View {
         this.branch = head.code === 0 ? head.stdout.trim() || "detached" : null;
         this.base = base.code === 0 ? base.stdout.trim().replace(/^origin\//, "") : null;
         this.commits = log.code === 0 ? log.stdout.split("\n").filter(Boolean).map(l => { const [hash, subject, age] = l.split("\t"); return { hash, subject, age }; }) : [];
+        // Where this branch stands: pushed or not, ahead of its base, and its pull request.
+        const [sync, ahead] = await Promise.all([
+          git(["rev-list", "--left-right", "--count", "@{u}...HEAD"]),
+          this.base ? git(["rev-list", "--count", `origin/${this.base}..HEAD`]) : Promise.resolve({ code: 1 }),
+        ]);
+        if (!this.current(context)) return;
+        const [behindUp, aheadUp] = sync.code === 0 ? sync.stdout.trim().split(/\s+/).map(Number) : [0, 0];
+        this.sync = { upstream: sync.code === 0, ahead: aheadUp || 0, behind: behindUp || 0, aheadBase: ahead.code === 0 ? Number(ahead.stdout.trim()) || 0 : 0 };
+        await this.loadPr(root, on, this.branch, context, force);
+        if (!this.current(context)) return;
         this.root = root; this.on = on; this.hasHead = hasHead; this.files = files; this.limited = entries.length > 1000; this.error = null;
         if (this.open && !files.some((f) => f.path === this.open)) { this.open = null; this.setLines([]); }
         // The first file's diff shows until you pick another.
@@ -278,7 +302,131 @@ export default class Changes extends View {
     cx.notify();
   }
 
+  // The branch's pull request, from GitHub via gh (a network call): at most once a minute per branch,
+  // or at once after Push / Create PR / Commit. No gh, no remote, or no PR: null.
+  async loadPr(root, on, branch, context, force) {
+    const cache = this.prCache ??= new Map();
+    const k = JSON.stringify([on, root, branch]);
+    const hit = cache.get(k);
+    if (hit && !force && Date.now() - hit.at < 60000) { if (this.current(context)) this.pr = hit.pr; return; }
+    let pr = null;
+    if (branch && branch !== "detached") {
+      try {
+        const r = await exec("gh", ["pr", "view", "--json", "number,url,state,isDraft,mergeStateStatus,reviewDecision,statusCheckRollup,baseRefName"], { cwd: root, on, timeout: 12000 });
+        if (r.code === 0) {
+          const p = JSON.parse(r.stdout);
+          // A check can run more than once on the same commit (a re-run, or a newer run that cancelled
+          // the older one): only each check's latest run counts.
+          const latest = new Map();
+          for (const c of p.statusCheckRollup ?? []) {
+            const name = `${c.workflowName ?? ""}/${c.name ?? c.context ?? ""}`;
+            const at = c.completedAt || c.startedAt || c.createdAt || "";
+            const prev = latest.get(name);
+            if (!prev || at >= prev.at) latest.set(name, { at, result: (c.conclusion || c.state || "PENDING").toUpperCase() });
+          }
+          const checks = [...latest.values()].map(c => c.result);
+          pr = { number: p.number, url: p.url, state: p.state, base: p.baseRefName, draft: p.isDraft, merge: p.mergeStateStatus, review: p.reviewDecision,
+            // GitHub's own verdict wins: a CLEAN PR is mergeable with its required checks passing.
+            failing: p.mergeStateStatus !== "CLEAN" && checks.some(c => ["FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE"].includes(c)),
+            pending: checks.some(c => ["PENDING", "IN_PROGRESS", "QUEUED", "EXPECTED", "WAITING", "REQUESTED"].includes(c)) };
+        }
+      } catch {}
+    }
+    cache.set(k, { at: Date.now(), pr });
+    if (this.current(context)) this.pr = pr;
+  }
+
+  // One line on where this branch stands, its colour, and what you can do about it.
+  state(t) {
+    if (!this.root || !this.branch) return null;
+    const s = this.sync ?? { upstream: false, ahead: 0, behind: 0, aheadBase: 0 }, pr = this.pr;
+    const dirty = this.files.length > 0;
+    const unpushed = s.upstream ? s.ahead > 0 : s.aheadBase > 0;
+    const purple = t.ansi5, green = t.done, ember = t.accent, red = t.ansi1, blue = t.ansi4, grey = t.muted;
+    if (pr?.state === "MERGED") return { tone: "merged", color: purple, label: "Merged", actions: ["archive"] };
+    if (pr?.state === "CLOSED") return { tone: "closed", color: grey, label: "Closed", actions: [] };
+    if (pr) {
+      const review = ["review"];
+      if (dirty) return { tone: "local", color: ember, label: "Uncommitted changes", actions: ["commit", ...review] };
+      if (unpushed) return { tone: "local", color: ember, label: `${s.ahead || s.aheadBase} to push`, actions: ["push", ...review] };
+      if (pr.draft) return { tone: "draft", color: grey, label: "Draft", actions: review };
+      if (pr.merge === "DIRTY") return { tone: "bad", color: red, label: "Conflicts", actions: ["conflicts", ...review] };
+      if (pr.failing) return { tone: "bad", color: red, label: "Checks failing", actions: ["fix", ...review] };
+      if (pr.review === "CHANGES_REQUESTED") return { tone: "bad", color: red, label: "Changes requested", actions: ["comments", ...review] };
+      if (pr.pending) return { tone: "running", color: blue, label: "Checks running", actions: review };
+      if (pr.merge === "BEHIND") return { tone: "local", color: ember, label: "Behind base", actions: review };
+      if (pr.merge === "BLOCKED") return { tone: "draft", color: grey, label: pr.review === "REVIEW_REQUIRED" ? "Waiting for review" : "Blocked", actions: review };
+      return { tone: "ready", color: green, label: "Ready to merge", actions: review };
+    }
+    if (dirty) return { tone: "local", color: ember, label: "Uncommitted changes", actions: ["commit", ...(s.aheadBase > 0 ? ["review"] : [])] };
+    if (unpushed) return { tone: "local", color: ember, label: s.upstream ? `${s.ahead} to push` : "Not pushed", actions: ["push", "review"] };
+    if (s.aheadBase > 0) return { tone: "pushed", color: grey, label: "Pushed", actions: ["pr", "review"] };
+    return null;
+  }
+
+  // The bar's buttons ask this worktree's agent to do the git work: the one in the shown tab if it
+  // has one, else another agent in the workspace, else a new agent tab with the request.
+  ask(cx, label, message) {
+    const space = spaces().find(s => s.active);
+    if (!space || this.busy) return;
+    const ps = panes();
+    const tabs = new Set(space.tabs.map(c => c.id));
+    const shownTab = space.tabs.find(c => c.active)?.id;
+    const agentsHere = ps.filter(p => tabs.has(p.tab) && p.terminal && p.program?.agent);
+    const target = agentsHere.find(p => p.tab === shownTab && p.focused) ?? agentsHere.find(p => p.tab === shownTab) ?? agentsHere[0];
+    this.busy = label; this.note = null; cx.notify();
+    cx.spawn(async cx => {
+      try {
+        if (target) {
+          const r = await hc(["send", target.terminal, message]);
+          if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim() || "couldn't reach the agent");
+          if (target.tab !== shownTab) run("tab.select", { id: target.tab });
+          this.note = `Asked ${target.program.name} to ${label.toLowerCase()}.`;
+        } else {
+          const agent = (await knownAgents({ on: space.machine })).find(a => a.installed);
+          if (!agent) throw new Error("no agent is installed");
+          run("tab.new", { space: space.id, argv: agent.run, task: message });
+          this.note = `Started ${agent.name} to ${label.toLowerCase()}.`;
+        }
+      } catch (e) { this.note = `${label} failed: ${e.message ?? e}`; }
+      finally { this.busy = false; cx.notify(); }
+    });
+  }
+
+  statusBar(t, st) {
+    const space = spaces().find(s => s.active);
+    const shownTab = space?.tabs.find(c => c.active);
+    const inReview = shownTab?.named && shownTab.name === "Review";
+    const btn = (id, label, action, filled = false) => h_flex().id(id).h(24).px(9).flex_none().items_center().rounded(6).text_size(12)
+      .when(filled, el => el.bg(st.color).text_color(t.background).font_weight(500))
+      .when(!filled, el => el.border_1().border_color(st.color + "66").text_color(st.color).hover(s => s.bg(st.color + "1f")))
+      .cursor_pointer().on_click(action).child(this.busy === label ? `${label}…` : label);
+    const pr = this.pr;
+    return h_flex().h(36).flex_none().px(10).gap(8).items_center().bg(st.color + "14").border_b(1).border_color(st.color + "33")
+      .when(Boolean(pr), el => el.child(h_flex().id("pr-link").h(22).px(6).gap(3).flex_none().items_center().rounded(5)
+        .border_1().border_color(st.color + "66").text_size(11.5).text_color(st.color).cursor_pointer().hover(s => s.bg(st.color + "1f"))
+        .tooltip(pr.url).on_click(() => exec(window()?.platform === "macos" ? "open" : "xdg-open", [pr.url]))
+        .child(`#${pr.number}`).child(div().text_size(11).child("↗"))))
+      .child(div().flex_1().min_w(0).truncate().text_size(12.5).font_weight(500).text_color(st.color).child(st.label))
+      .children(st.actions.flatMap(a => {
+        const where = { branch: this.branch, base: this.pr?.base || this.base || "main", pr: this.pr?.number };
+        if (a === "fix") return [btn("git-fix", "Fix checks", (_e, cx) => this.ask(cx, "Fix checks", ASKS.fix(where)), true)];
+        if (a === "conflicts") return [btn("git-conflicts", "Resolve conflicts", (_e, cx) => this.ask(cx, "Resolve conflicts", ASKS.conflicts(where)), true)];
+        if (a === "comments") return [btn("git-comments", "Address review", (_e, cx) => this.ask(cx, "Address review", ASKS.comments(where)), true)];
+        if (a === "commit") return [btn("git-commit", "Commit & push", (_e, cx) => this.ask(cx, "Commit & push", ASKS.commit(where)), true)];
+        if (a === "push") return [btn("git-push", "Push", (_e, cx) => this.ask(cx, "Push", ASKS.push(where)), true)];
+        if (a === "pr") return [btn("git-pr", "Create PR", (_e, cx) => this.ask(cx, "Create PR", ASKS.pr(where)), true)];
+        if (a === "review" && !inReview && space) return [btn("git-review", "Review", () => openOverlay({ mod: "ember-review", kind: "popup", at: "pointer", width: 240, height: 300, props: { space: space.id } }))];
+        // Archive a merged worktree: Herdr's worktree dialog removes the checkout and its workspace.
+        if (a === "archive" && space && this.root.includes("/worktrees/")) return [btn("git-archive", "Archive", () =>
+          openOverlay({ mod: "worktree", kind: "dialog", width: 440, height: 260, props: { space: space.id, action: "remove" } }), true)];
+        return [];
+      }));
+  }
+
   commit(cx) {
+    // An empty message used to do nothing at all; say what's missing instead.
+    if (this.root && !this.busy && !this.message.trim()) { this.note = "Write a commit message first."; this.input.focus(); cx.notify(); return; }
     if (!this.message.trim() || !this.root || this.busy || this.loading || this.context?.key !== key()) return;
     const root = this.root, on = this.on, context = this.context, message = this.message.trim();
     this.busy = true; this.note = null;
@@ -328,6 +476,10 @@ export default class Changes extends View {
     else this.refreshIfDue(cx);
     const t = theme(), size = settings().font_size, add = this.files.reduce((n, f) => n + f.add, 0), del = this.files.reduce((n, f) => n + f.del, 0);
     const enabled = Boolean(this.message.trim() && this.root && !this.busy && !this.loading);
+    const st = this.state(t);
+    // The panel header's Git tab shows the same colour as a dot; tell it when the state changes.
+    const tone = st?.tone ?? null;
+    if (shared("ember.git") !== tone) setShared("ember.git", tone);
     const muted = (s) => div().text_size(12).text_color(t.muted).child(s);
     const commitsOpen = Boolean(this.commitsOpen);
     return v_flex().id("changes").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
@@ -335,6 +487,7 @@ export default class Changes extends View {
       .on_key_down((e, cx) => {
         if (e.key === "escape" && this.typing) { this.typing = false; this.handle.focus(); cx.stop_propagation(); cx.notify(); }
       })
+      .when(Boolean(st), el => el.child(this.statusBar(t, st)))
       // branch → base
       .child(h_flex().h(34).flex_none().px(12).gap(6).items_center()
         .when(Boolean(this.branch), el => el
@@ -370,13 +523,13 @@ export default class Changes extends View {
             .child(div().w_full().min_w(Math.max(300, this.longest * charWidth(size) + this.gutter(size) + 20)).h_full().child(v_virtual_list("changes-diff", this.rows.length, rowHeight(size), (i) => String(i),
               (range) => this.rows.slice(range.start, range.end).map((row) => this.diffRow(row, t, size))).size_full())))
           .child(Scrollbar.vertical("changes-diff").viewport_from_layout().absolute().inset_0())))
-      .when(Boolean(this.note), (e) => e.child(div().px(12).py(6).text_size(11).text_color(t.ansi1).child(this.note)))
+      .when(Boolean(this.note), (e) => e.child(div().px(12).py(6).text_size(11).text_color(/failed|first/.test(this.note) ? t.ansi1 : t.muted).child(this.note)))
       // commit box (only with something to commit)
       .when(this.files.length > 0, el => el.child(h_flex().flex_none().p(10).gap(8).border_t(1).border_color(t.border)
         .child(div().id("commit-message").flex_1().min_w(0).h(30).px(10).flex().items_center().rounded(7).border_1().border_color(this.typing ? t.input : t.border).bg(t.surface).cursor_text().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(Input.new(this.input).h_full().text_size(12).text_color(t.foreground)))
-        .child(div().id("commit").h(30).px(12).flex().items_center().rounded(7).bg(enabled ? t.solid : t.raised).text_color(enabled ? t.solid_foreground : t.dim).text_size(12).font_weight(500).when(enabled, (e) => e.cursor_pointer()).on_click((_e, cx) => this.commit(cx)).child(this.busy ? "Committing…" : "Commit"))))
-      // › Commits
-      .child(v_flex().flex_none().border_t(1).border_color(t.border)
+        .child(div().id("commit").h(30).px(12).flex().items_center().rounded(7).bg(enabled ? t.solid : t.raised).text_color(enabled ? t.solid_foreground : t.dim).text_size(12).font_weight(500).when(enabled, (e) => e.cursor_pointer()).on_click((_e, cx) => this.commit(cx)).child(this.busy === true ? "Committing…" : "Commit"))))
+      // › Commits (hidden when there are none: a repo with no commits yet, or no repo)
+      .when(Boolean(this.commits?.length), root => root.child(v_flex().flex_none().border_t(1).border_color(t.border)
         .child(h_flex().id("commits-toggle").h(35).px(12).gap(8).items_center().cursor_pointer().hover(s => s.bg(t.hover))
           .on_click((_e, cx) => { this.commitsOpen = !commitsOpen; cx.notify(); })
           .child(svg(`mods/workspace-chrome/chevron-${commitsOpen ? "down" : "right"}.svg`).size(12).text_color(t.dim))
@@ -387,6 +540,6 @@ export default class Changes extends View {
           .children((this.commits ?? []).map(c => h_flex().id(`commit-${c.hash}`).h(26).px(6).gap(8).items_center().rounded(5).hover(s => s.bg(t.hover)).tooltip(`${c.hash} · ${c.age}`)
             .child(div().flex_none().font_family(settings().font_family ?? "JetBrains Mono").text_size(11).text_color(t.accent).child(c.hash))
             .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(c.subject))
-            .child(div().flex_none().text_size(10.5).text_color(t.dim).child(c.age.replace(/ ago$/, ""))))))));
+            .child(div().flex_none().text_size(10.5).text_color(t.dim).child(c.age.replace(/ ago$/, "")))))))));
   }
 }

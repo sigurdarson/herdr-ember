@@ -1,7 +1,7 @@
 // Center column bars (title row, tab strip) and the right panel's header.
 import { div } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { agents, exec, home, layout, openOverlay, panes, run, spaces, theme, window, focused } from "herdr";
+import { agents, exec, home, layout, openOverlay, panes, run, shared, spaces, theme, window, focused } from "herdr";
 import { afterLights, chrome, iconButton, gitFor, icon, leadPane, mark, place, programIcon, refreshGit, stop } from "./common.js";
 import { tabLabel } from "./common.js";
 import { toggleSidebar } from "./side.js";
@@ -22,11 +22,6 @@ export function showPanel(child) {
 export const hidePanel = () => run("layout.hide", { id: "panel" });
 
 const ghost = iconButton;
-function outlined(t, id, children, action, tooltip) {
-  return h_flex().id(id).h(26).px(9).gap(6).flex_none().items_center().rounded(6).border_1().border_color(t.border)
-    .text_size(12.5).text_color(t.foreground).hover(s => s.bg(t.hover)).cursor_pointer()
-    .when(Boolean(tooltip), el => el.tooltip(tooltip)).on_mouse_down("left", stop).on_click(action).children(children);
-}
 
 export class Bar {
   constructor(part, cx) {
@@ -70,10 +65,6 @@ export class Bar {
       .child(div().flex_1())
       .when(Boolean(cwd) && !space?.machine, el => el.child(ghost(t, "open-folder", icon("folder-open", 15), "Open folder in Finder",
         () => exec(window()?.platform === "macos" ? "open" : "xdg-open", [cwd]))))
-      .when(Boolean(g?.changed), el => el.child(outlined(t, "commit-btn", [
-        icon("commit", 14).text_color(t.muted), div().child("Commit"),
-        div().text_size(11).text_color(t.dim).child(String(g.changed)),
-      ], () => showPanel("changes"), "Review changes and commit")))
       .when(!open, el => el.child(ghost(t, "show-panel", chrome("panel-right", 15), "Show panel", () => showPanel("changes"))));
   }
 
@@ -114,16 +105,21 @@ export class Bar {
   // [Files] [Changes]  ...  [hide panel]
   panelHead(t) {
     const { active } = panelState();
+    // The Git tab carries the branch's state as a dot: ember (local work), blue (checks running),
+    // green (ready to merge), red (failing/conflicts), purple (merged). Set by ember-changes.
+    const tones = { local: t.accent, running: t.ansi4, ready: t.done, bad: t.ansi1, merged: t.ansi5 };
+    const dot = tones[shared("ember.git")];
     const tabBtn = (id, glyph, label) => {
       const on = active === id;
       return h_flex().id(`ph-${id}`).h(26).px(8).gap(6).flex_none().items_center().rounded(6).text_size(12.5)
         .border_1().border_color(on ? t.input : "#00000000").when(on, el => el.bg(t.selected))
         .text_color(on ? t.foreground : t.muted).hover(s => s.text_color(t.foreground)).cursor_pointer()
-        .on_mouse_down("left", stop).on_click(() => showPanel(id)).child(glyph).child(label);
+        .on_mouse_down("left", stop).on_click(() => showPanel(id)).child(glyph).child(label)
+        .when(id === "changes" && Boolean(dot), el => el.child(div().size(6).rounded_full().bg(dot)));
     };
     return h_flex().size_full().items_center().gap(4).px(8).border_b(1).border_color(t.border)
       .child(tabBtn("files", icon("files", 14), "Files"))
-      .child(tabBtn("changes", icon("file-diff", 14), "Changes"))
+      .child(tabBtn("changes", icon("file-diff", 14), "Git"))
       .child(div().flex_1())
       .child(ghost(t, "hide-panel", chrome("panel-right", 15), "Hide panel", hidePanel));
   }

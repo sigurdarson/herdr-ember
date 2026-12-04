@@ -14,7 +14,8 @@ export const stop = (_e, cx) => cx.stop_propagation();
 export const ICON = 26, SMALL = 22;
 export function iconButton(t, id, glyph, label, action, size = ICON) {
   return h_flex().id(id).size(size).flex_none().items_center().justify_center().rounded(size >= ICON ? 6 : 5)
-    .text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer()
+    // Small buttons sit inside rows that already turn `hover`/`selected` grey, so theirs is lighter.
+    .text_color(t.dim).hover(s => s.bg(size >= ICON ? t.hover : t.input).text_color(t.foreground)).cursor_pointer()
     .when(Boolean(label), el => el.tooltip(label)).on_mouse_down("left", stop).on_click(action).child(glyph);
 }
 
@@ -91,17 +92,31 @@ export function shortcut(action) {
   return k.split("-").map((p, i, all) => i < all.length - 1 ? map[p] ?? p : p.length === 1 ? p.toUpperCase() : p).join("");
 }
 
+// A repo's name from its git folder: the folder holding .git, or a bare repo's own name.
+const base = (path) => path.replace(/\/+$/, "").split("/").pop();
+export function repoName(common) {
+  if (common.endsWith("/.git")) return base(common.slice(0, -5));
+  const own = base(common);
+  return own === ".bare" ? base(common.slice(0, -own.length - 1)) : own.replace(/\.git$/, "");
+}
+
 // git status per (machine, folder), shared by every copy; refreshed at most every 10 s.
 const store = globalThis[Symbol.for("ember.git.v1")] ??= new Map();
 export function gitFor(cwd, on) {
   return cwd ? store.get(JSON.stringify([on ?? null, cwd]))?.value ?? null : null;
+}
+// Whether this folder has been looked at yet (null from gitFor can mean "not a repo" or "not yet").
+export function gitKnown(cwd, on) {
+  const e = cwd ? store.get(JSON.stringify([on ?? null, cwd])) : null;
+  return Boolean(e?.done);
 }
 export async function refreshGit(cwd, on) {
   if (!cwd) return null;
   const key = JSON.stringify([on ?? null, cwd]);
   const entry = store.get(key);
   if (entry && (entry.busy || Date.now() - entry.at < 10000)) return entry.value;
-  const next = { at: Date.now(), busy: true, value: entry?.value ?? null };
+  // `done` carries over: a folder checked once stays known while it is checked again.
+  const next = { at: Date.now(), busy: true, value: entry?.value ?? null, done: entry?.done ?? false };
   store.set(key, next);
   try {
     const r = await exec("git", ["--no-optional-locks", "status", "--porcelain=v2", "--branch", "--untracked-files=all"], { cwd, on, timeout: 8000 });
@@ -115,10 +130,19 @@ export async function refreshGit(cwd, on) {
           v.ahead = +a || 0; v.behind = +b || 0;
         } else if (line && !line.startsWith("#")) v.changed++;
       }
+      // Which repo this folder belongs to, so worktrees can group under their project.
+      const rp = await exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir", "--show-toplevel"], { cwd, on, timeout: 8000 });
+      if (rp.code === 0) {
+        const [common, top] = rp.stdout.trim().split("\n");
+        v.common = common; v.top = top;
+        v.linked = common !== `${top}/.git`;
+        v.repo = repoName(common);
+      }
       next.value = v;
     }
   } catch { next.value = null; }
   next.busy = false;
+  next.done = true;
   next.at = Date.now();
   return next.value;
 }
@@ -130,3 +154,10 @@ export function afterLights() {
   const x = layout()?.traffic_lights?.[0] ?? 14;
   return Math.max(8, (x + 50 + x) / (settings().zoom || 1) - 5.5);
 }
+
+// The sidebar groups workspaces by git repo; this is a workspace's group (and fold) key.
+export function groupKey(space, ps = panes()) {
+  const g = gitFor(place(space, ps), space.machine);
+  return g?.common ? JSON.stringify([space.machine ?? null, g.common]) : `space-${space.id}`;
+}
+
