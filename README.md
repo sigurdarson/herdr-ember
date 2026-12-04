@@ -50,7 +50,7 @@ cp -R mods/ember* ~/.config/herdr-app/mods/
 herdr-app do layout.switch '{"name":"ember"}'
 ```
 
-Then add Ember's two shortcuts to `~/.config/herdr-app/keys.json` (they only apply while Ember is showing):
+Then add Ember's three shortcuts to `~/.config/herdr-app/keys.json` (they only apply while Ember is showing):
 
 ```json
 "layout:ember": {
