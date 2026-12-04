@@ -1,0 +1,86 @@
+{
+  "id": "root",
+  "type": "row",
+  "title": "Ember",
+  "preview": "layouts/ember.svg",
+  "theme": "ember",
+  "ui_font": "Geist",
+  "font": "Geist Mono",
+  "font_size": 13.5,
+  "titlebar": "none",
+  "traffic_lights": [14, 14],
+  "background": "chrome",
+  "terminal_padding": [8, 20],
+  "divider": { "width": 1, "color": "border", "hover": "input", "active": "accent" },
+  "children": [
+    {
+      "id": "sidebar",
+      "type": "column",
+      "size": { "px": 272 },
+      "min": 200,
+      "max": 420,
+      "background": "chrome",
+      "children": [
+        { "id": "side-top", "type": "block", "size": { "px": 160 }, "window_drag": true,
+          "content": { "mod": "ember", "props": { "part": "side-top" } } },
+        { "id": "side-list", "type": "block",
+          "content": { "mod": "ember", "props": { "part": "side-list" } } },
+        { "id": "side-foot", "type": "block", "size": { "px": 36 },
+          "content": { "mod": "ember", "props": { "part": "side-foot" } } }
+      ]
+    },
+    {
+      "id": "work",
+      "type": "column",
+      "background": "background",
+      "resizable": false,
+      "children": [
+        { "id": "title", "type": "block", "size": { "px": 40 }, "window_drag": true,
+          "content": { "mod": "ember", "props": { "part": "title" } } },
+        { "id": "tabs", "type": "block", "size": { "px": 36 },
+          "content": { "mod": "ember", "props": { "part": "tabs" } } },
+        {
+          "id": "main",
+          "type": "block",
+          "background": "border",
+          "content": {
+            "tab": "active",
+            "pane": {
+              "gap": 1,
+              "background": "background",
+              "border": { "width": 1, "color": "background" },
+              "focus": { "width": 1, "color": "input" },
+              "focus_lone": false,
+              "veil": 0.2,
+              "lone": false,
+              "header": { "content": { "mod": "sheet-pane" }, "program_background": true, "height": 30 }
+            }
+          }
+        },
+        { "id": "status", "type": "block", "size": { "px": 36 },
+          "content": { "mod": "ember", "props": { "part": "status" } } }
+      ]
+    },
+    {
+      "id": "panel",
+      "type": "column",
+      "size": { "px": 380 },
+      "min": 280,
+      "max": 900,
+      "background": "chrome",
+      "children": [
+        { "id": "panel-head", "type": "block", "size": { "px": 40 }, "window_drag": true,
+          "content": { "mod": "ember", "props": { "part": "panel-head" } } },
+        {
+          "id": "panel-body",
+          "type": "stack",
+          "active": "changes",
+          "children": [
+            { "id": "files", "type": "block", "content": { "mod": "files", "props": { "bare": true } } },
+            { "id": "changes", "type": "block", "content": { "mod": "ember-changes", "props": { "bare": true } } }
+          ]
+        }
+      ]
+    }
+  ]
+}

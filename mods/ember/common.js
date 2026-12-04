@@ -1,0 +1,114 @@
+// Shared bits for the Ember layout: icons, labels, dates, git status per folder.
+import { div, svg, image } from "gpui-kit";
+import { h_flex } from "gpui-base";
+import { exec, keys, panes, shared, window } from "herdr";
+
+export const icon = (name, size = 15) =>
+  svg(name.includes("/") ? name : `mods/ember/icons/${name}.svg`).size(size).flex_none();
+export const chrome = (name, size = 15) => svg(`mods/workspace-chrome/${name}.svg`).size(size).flex_none();
+
+export const stop = (_e, cx) => cx.stop_propagation();
+
+// Same title rules as the shipped tab bar: a tab Herdr named follows its agent's live title.
+const clean = s => (s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").replace(/^\[ [!.] \] /, "").trim();
+export function leadPane(tabId, ps = panes()) {
+  return ps.find(p => p.tab === tabId && p.program?.agent) ?? ps.find(p => p.tab === tabId && p.focused) ?? ps.find(p => p.tab === tabId);
+}
+export function tabLabel(tab, lead) {
+  const prog = lead?.program?.name;
+  const base = tab.named ? tab.name : prog ?? "Terminal";
+  if (!lead?.program?.agent) return base;
+  const live = clean(lead.title);
+  const path = /^[~/]|^[A-Za-z]:\\/.test((lead.title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, ""));
+  const telling = live && live !== lead.terminal && live !== prog && !path && !live.includes("@") && live.toLowerCase() !== lead.program.key;
+  return (tab.name === prog || !tab.named) && telling ? live : base;
+}
+
+export function programIcon(program, size, color) {
+  if (!program?.icon) return null;
+  return program.tint ? svg(program.icon).size(size).flex_none().text_color(color) : image(program.icon).size(size).flex_none();
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+// "now", "12m", "3h", then a short date ("Nov 3").
+export function when(ms) {
+  if (!ms) return "";
+  const diff = Date.now() - ms;
+  if (diff < 60000) return "now";
+  if (diff < 3600000) return `${Math.floor(diff / 60000)}m`;
+  if (diff < 86400000) return `${Math.floor(diff / 3600000)}h`;
+  const d = new Date(ms);
+  return `${MONTHS[d.getMonth()]} ${d.getDate()}`;
+}
+
+// Status mark: spinner while working, a dot otherwise (grey when idle).
+export function mark(t, status, size = 12) {
+  const slot = h_flex().w(14).flex_none().items_center().justify_center();
+  if (status === "working") return slot.child(svg("mods/workspace-chrome/spinner.svg").size(size).text_color(t.working).spin(900));
+  const color = status === "blocked" ? t.blocked : status === "done" ? t.done : t.idle;
+  return slot.child(div().size(status ? 6 : 5).rounded_full().bg(color));
+}
+
+// Space colors: the same store as Herdr's sidebar menu, so "Color" there works here too.
+const STRONG = { ansi6: "#1b8a7e", ansi3: "#c8653a", ansi4: "#3f74d9", ansi5: "#7461e0", ansi2: "#2f8f55", ansi1: "#c24f84" };
+const ORDER = ["ansi3", "ansi5", "ansi4", "ansi2", "ansi1", "ansi6"];
+export function spaceColor(space) {
+  const chosen = shared("space.colors")?.[space.id];
+  if (typeof chosen === "string" && /^#[0-9a-f]{6}$/i.test(chosen)) return chosen;
+  if (chosen && STRONG[chosen]) return STRONG[chosen];
+  let h = 0;
+  for (const c of space.id) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return STRONG[ORDER[h % ORDER.length]];
+}
+const EMOJI = /^\p{Extended_Pictographic}️?/u;
+export function spaceMark(space, size = 16) {
+  const letter = EMOJI.exec(space.name)?.[0] ?? ([...space.name.replace(/^[~./]+/, "")][0]?.toUpperCase() ?? "~");
+  return h_flex().size(size).flex_none().rounded(4).bg(spaceColor(space)).items_center().justify_center()
+    .text_size(size * 0.6).font_bold().text_color("#ffffff").child(letter);
+}
+
+// Where a space is now: its first terminal's live folder, else where it was made.
+export function place(space, ps = panes()) {
+  const tabs = new Set(space.tabs.map(t => t.id));
+  return ps.find(p => tabs.has(p.tab) && p.cwd)?.cwd || space.folder;
+}
+
+export function shortcut(action) {
+  const k = keys().find(b => b.section === "global" && b.action === action)?.keys;
+  if (!k) return "";
+  const mac = window()?.platform === "macos";
+  const map = mac ? { cmd: "⌘", ctrl: "⌃", alt: "⌥", shift: "⇧" } : { cmd: "Super+", ctrl: "Ctrl+", alt: "Alt+", shift: "Shift+" };
+  return k.split("-").map((p, i, all) => i < all.length - 1 ? map[p] ?? p : p.length === 1 ? p.toUpperCase() : p).join("");
+}
+
+// git status per (machine, folder), shared by every copy; refreshed at most every 10 s.
+const store = globalThis[Symbol.for("ember.git.v1")] ??= new Map();
+export function gitFor(cwd, on) {
+  return cwd ? store.get(JSON.stringify([on ?? null, cwd]))?.value ?? null : null;
+}
+export async function refreshGit(cwd, on) {
+  if (!cwd) return null;
+  const key = JSON.stringify([on ?? null, cwd]);
+  const entry = store.get(key);
+  if (entry && (entry.busy || Date.now() - entry.at < 10000)) return entry.value;
+  const next = { at: Date.now(), busy: true, value: entry?.value ?? null };
+  store.set(key, next);
+  try {
+    const r = await exec("git", ["--no-optional-locks", "status", "--porcelain=v2", "--branch", "--untracked-files=all"], { cwd, on, timeout: 8000 });
+    if (r.code !== 0) next.value = null;
+    else {
+      const v = { branch: null, ahead: 0, behind: 0, changed: 0 };
+      for (const line of r.stdout.split("\n")) {
+        if (line.startsWith("# branch.head ")) v.branch = line.slice(14);
+        else if (line.startsWith("# branch.ab ")) {
+          const [, a, b] = /\+(\d+) -(\d+)/.exec(line) ?? [];
+          v.ahead = +a || 0; v.behind = +b || 0;
+        } else if (line && !line.startsWith("#")) v.changed++;
+      }
+      next.value = v;
+    }
+  } catch { next.value = null; }
+  next.busy = false;
+  next.at = Date.now();
+  return next.value;
+}
