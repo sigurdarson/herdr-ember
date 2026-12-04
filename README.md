@@ -1,49 +1,42 @@
 # Ember
 
-A quiet, near-black layout for the [Herdr](https://herdr.dev) app, with a warm peach accent. Your workspaces and their agents sit in a list on the left, the terminal fills the middle, and the files and git changes for the current folder sit on the right.
+A calm place to run many coding agents at once, built on the [Herdr](https://herdr.dev) app.
+
+Ember treats every task as its own branch. Start one and an agent gets a fresh git worktree to work in, so several agents can work on the same repo side by side without touching each other's files. A Git panel follows each branch from first commit to merged pull request, and when something needs doing, such as committing, opening the PR or fixing a failing check, one button asks the agent to do it the way your repository expects.
+
+The look comes second: near-black and quiet, with one warm ember accent that only shows up where your attention is needed.
 
 ![Ember](preview.png)
 
-## How you work in it
+## The workflow
 
-- **Projects.** Each git repo is a project in the sidebar. Press **New project** (`cmd-n`, or the `+` next to Workspaces) to clone a GitHub repo — paste a URL or pick one of your recent repos, including your organisations' — into `~/Documents/Development` (or anywhere you choose), open a local folder, or start in your home folder.
-- **Worktrees.** Press `+` on a project to start a new task: pick an agent, and Ember creates a git worktree with a city name and its own branch (`<your-github-login>/lisbon`), opens it as a workspace under the project, and starts the agent there. Every task gets its own checkout, so agents never step on each other. Worktrees go where Herdr keeps them (`~/.herdr/worktrees/<repo>/<branch>`, or `worktrees.directory` in Herdr's `settings.json`).
-- **Review.** When a branch has commits its base doesn't, or an open pull request, the Git panel shows a **Review** button. It opens a new tab with a fresh agent whose first message is the review request plus the full guidelines from [`mods/ember-review/guidelines.md`](mods/ember-review/guidelines.md) — edit that file to change how reviews are done. It asks which agent to use (and the model for Claude Code) and remembers your pick. It isn't offered while you're looking at a Review tab.
-- **Tabs.** Inside a worktree, `+` in the tab strip adds another agent or terminal tab in the same checkout.
+1. **Bring in a project.** **New project** (`cmd-n`) clones one of your GitHub repos, including your organisations', into `~/Documents/Development` or anywhere you choose. You can also open a local folder. Each repo becomes a project in the sidebar.
+2. **Start a task.** Press `+` on a project and pick an agent. Ember creates a worktree with a city name and its own branch (`<your-github-login>/lisbon`), puts it under the project and starts the agent there. Start as many as you like; each one works in its own checkout.
+3. **Keep an eye on things.** The sidebar shows every project with its worktrees under it. Each worktree carries small icons for its tabs: a pulsing dot while an agent works, yellow when it needs you, green when it's done. Click one to jump to that tab. Search (`cmd-p`) finds any project, branch or agent the same way.
+4. **Ship it through the Git panel.** The panel's status bar takes the colour of where the branch stands, and offers the next step:
+   - **Ember**: work only on your machine. **Commit & push**, or **Push**.
+   - **Grey**: pushed, a draft, or waiting for review. **Create PR**.
+   - **Blue**: checks are running.
+   - **Red**: checks failing, conflicts or changes requested. **Fix checks**, **Resolve conflicts** or **Address review**.
+   - **Green**: ready to merge.
+   - **Purple**: merged. **Archive** removes the worktree.
 
-## What you get
+   These buttons don't run git themselves. They ask the agent working in that worktree, and each request tells it to follow the repository's own rules: contributing guides, `AGENTS.md` or `CLAUDE.md`, commit and PR title style, hooks (never `--no-verify`), and the checks CI runs. Strict CI passes the first time more often. If no agent is running there, one is started with the request.
+5. **Get a second opinion.** **Review** opens a fresh agent in a new tab, with the agent and model of your choice. Its first message is the review request plus the guidelines in [`mods/ember-review/guidelines.md`](mods/ember-review/guidelines.md). It reads the diff and the pull request but changes nothing. Edit that file to review your way.
 
-**Left sidebar**
-- A short menu at the top: **New project**, **New agent**, **Search** and **Commands**, each with its shortcut.
-- **Workspaces**, grouped as project › worktrees: each repo with a coloured letter tile and a tree line down to its main checkout and worktrees (branch or city name). Folders that aren't git repos are a single row. Tabs live in the tab strip; instead of listing them, every row shows up to two small tab icons (the ones that need you or are working first, then "+N") with their status (a pulsing dot while working, yellow when it needs you, green when done). Click an icon to jump straight to that tab, even in another worktree. Each tab shows its agent's live status: a spinner while working, a **Needs you** badge when it's waiting on you, a green dot when done, a grey dot when idle. Beside it is how long it has been working, or when it last changed.
-- A **N need you** button jumps to the next agent waiting on you. `cmd-[` and `cmd-]` visit waiting agents first.
-- Click a project to expand or collapse it, and hover it for `+` (new worktree). Right-click a workspace or tab for Herdr's menus, double-click to rename, middle-click a tab to close it. The view button opens a menu to sort workspaces by manual order or recent activity, show or hide idle tabs and settled tabs, and collapse or expand every workspace. A small dot on the button means the view differs from the default, and **Reset view** puts it back.
-- Footer: open a folder as a new workspace, create a git worktree, pick a machine, help and settings.
+## The look
 
-**Centre**
-- A title row with the sidebar toggle, the tab's name, its workspace, the git branch and a `···` menu. On the right: open the folder in Finder, and a button to bring the right panel back when it's hidden.
-- A thin row of rounded tabs with status marks, a **+** for new tabs and agents, and split right / split down buttons. Scroll over it to switch tabs.
-- A status row along the bottom: the machine, the branch (with ahead/behind and changed files), how many agents are running and working, and how many need you. The focused program and its folder sit on the right. Every item is clickable.
+Ember is dark and calm by design. Surfaces are near-black (`#121212` to `#262626`) with hairline borders, so the terminal is the brightest thing on screen. Colour is kept for meaning: the warm peach accent for what's yours and in progress, yellow for "needs you", green for done, and the Git panel's state colours. Type is Geist for the interface and Geist Mono for terminals.
 
-**Right panel**
-- **Files** and **Git** tabs. The Git tab carries a coloured dot with the branch's state.
-- Git opens with a status bar coloured like the branch's state, with what you can do about it:
-  - **Ember** — work that's only on your machine: "Uncommitted changes" with **Commit & push**, or "Not pushed" / "N to push" with **Push**.
-  - **Grey** — "Pushed" with **Create PR**; or a draft, or a PR waiting for review.
-  - **Blue** — the pull request's checks are running.
-  - **Green** — "Ready to merge".
-  - **Red** — checks failing (**Fix checks**), merge conflicts (**Resolve conflicts**), or changes requested (**Address review**).
-  - **Purple** — "Merged", with **Archive** for a worktree (removes the checkout and its workspace through Herdr's worktree dialog).
-  - With a pull request, `#N ↗` opens it on GitHub. **Review** sits here too whenever there's something to review.
-  - **Commit & push**, **Push**, **Create PR**, **Fix checks**, **Resolve conflicts** and **Address review** don't run git themselves: they ask the agent working in that worktree. Each request tells it to follow the repository's own rules (CONTRIBUTING.md, AGENTS.md or CLAUDE.md, the style of recent commits and PRs, commitlint or pre-commit hooks — never `--no-verify`) and to run the checks CI runs before pushing, so strict CI passes. Create PR asks for `gh pr create` from the terminal using the repo's PR template and title style, never the browser form. Fix checks points the agent at the failed runs (`gh pr checks`, `gh run view --log-failed`) and asks it to fix the cause rather than skip a check; Address review points it at the review comments and asks what it changed for each. If no agent is running there, one is started with the request. The wording lives at the top of `mods/ember-changes/main.js` (`ASKS`) if you want to change it.
-- Below it: `branch → main`, an **All changes +N −M** summary with a refresh button, and each changed file with its additions and deletions. Click a file to see its diff. When there's something to commit, a commit box appears (it stages everything and commits). A collapsible **Commits** list at the bottom shows the last 25 commits.
-- Pull-request states need the GitHub CLI (`gh`) signed in; without it, the bar still shows local state (uncommitted, not pushed, pushed).
+The window has three columns: projects on the left, the agent in the middle with a thin tab strip above and a status row below, and files and git on the right. The three footers share one height, so the bottom edge reads as a single line. Icon buttons are square, popups keep Herdr's rounded border at every corner, and nothing moves unless an agent is working.
 
-**Menus and search**
-- Search (`cmd-p`) and the command palette (`cmd-shift-p`) open as compact popups: 8px padding and a 32px search field.
-- Right-click menus, the new-tab menu and the machines list are drawn so Herdr's rounded popup border shows cleanly at every corner.
+## Details
 
-The footers of the sidebar, the centre and the right panel are all 36px, so they line up across the window.
+**Sidebar.** New project, New agent, Search and Commands at the top, each with its shortcut. Projects show a coloured letter tile and a curved tree line down to their main checkout and worktrees. Click a project to fold it; hover it for `+` (new worktree). Right-click a worktree for Herdr's menu. Folders that aren't git repos are a single row. The view button sorts by manual order or recent activity, hides idle or settled tabs, and folds everything; **Reset view** puts it back.
+
+**Centre.** A title row with the sidebar toggle, the tab, its workspace, the branch and a `···` menu. Rounded tabs with status marks, a `+` for new tabs and agents, and split buttons. A status row with the machine, the branch (ahead/behind, changed files), agents running and waiting, and the focused program and folder. Every item is clickable.
+
+**Right panel.** **Files**, and **Git** with a dot in the branch's state colour. Below the status bar: `branch → base`, an **All changes +N −M** summary, each changed file with its diff on click, a commit box when there is something to commit, and the branch's commits. `#N ↗` opens the pull request. Pull-request states need the GitHub CLI (`gh`) signed in; without it you still get local state. The requests the buttons send are at the top of `mods/ember-changes/main.js` (`ASKS`).
 
 ## Install
 

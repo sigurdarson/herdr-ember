@@ -1,14 +1,14 @@
 // Modified copy of Herdr's shipped `picker` (Apache-2.0, https://github.com/herdrdev/herdr-app).
 // Changes: no square background of its own, so Herdr's rounded popup frame and border show at the corners; tighter padding (8px), a 32px search field with Esc inside it.
-// Go to a tab. Drops from the Terminals layout's space chip (popup, at: "top"). Spaces with
-// something that needs you come first, quiet spaces (no agent running)
-// fold into "earlier". Type to filter, ↑/↓ and Enter to go, ctrl+d to close
-// a tab, Esc to leave. Last rows: new work (a tab here, a space on this
+// Rows are projects › worktrees (from the ember sidebar's git cache) instead of spaces › tabs; ctrl+d is gone.
+// Go to a worktree. Projects with something that needs you come first, quiet ones
+// fold into "earlier". Type to filter, ↑/↓ and Enter to go
+// Esc to leave. Last rows: new work (a tab here, a space on this
 // computer or on each connected machine).
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { agents, spaces, terminals, run, hc, theme, settings, props, closeOverlay, openOverlay, shared, setShared } from "herdr";
+import { agents, panes, spaces, terminals, run, hc, theme, settings, props, closeOverlay, openOverlay, shared, setShared } from "herdr";
 
 const MARK = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
 
@@ -47,10 +47,10 @@ function spaceAvatar(name) {
 export default class Picker extends View {
   init(_props, cx) {
     this.filter = "";
-    this.input = InputState.new({ placeholder: "Go to a tab, space or agent…" });
+    this.input = InputState.new({ placeholder: "Go to a project, worktree or agent…" });
     this.input.on("change", (_e, cx) => {
       this.filter = this.input.value();
-      this.at = this.filter ? Math.max(0, this.rows().filter(r => r.kind !== "head").findIndex(r => r.kind === "ctx")) : 0;
+      this.at = this.filter ? Math.max(0, this.rows().filter(r => r.kind !== "head").findIndex(r => r.kind === "wt")) : 0;
       cx.notify();
     });
     this.input.on("submit", (_e, cx) => this.go(this.rows().filter(r => r.kind !== "head")[this.at], cx));
@@ -74,32 +74,49 @@ export default class Picker extends View {
     closeOverlay(props().overlay);
   }
 
+  // Projects (git repos) with their worktrees under them, like the sidebar; tabs live in the tab
+  // strip. Workspaces outside a repo get a row each under "Workspaces". Git info comes from the
+  // sidebar's cache (shared on globalThis), so this asks git nothing itself.
   rows() {
     const f = this.filter.toLowerCase();
     const all = agents();
-    const live = terminals().filter((x) => x.state === "live");
-    const teamOf = (addrs) => {
-      let n = 0;
-      const walk = (a) => live.filter((x) => x.parent === a).forEach((k) => (n++, walk(k.address)));
-      addrs.forEach(walk);
-      return n;
+    const ps = panes();
+    const store = globalThis[Symbol.for("ember.git.v1")];
+    const gitOf = (s) => {
+      const tabs = new Set(s.tabs.map((c) => c.id));
+      const cwd = ps.find((p) => tabs.has(p.tab) && p.cwd)?.cwd || s.folder;
+      return cwd ? store?.get(JSON.stringify([s.machine ?? null, cwd]))?.value ?? null : null;
     };
-    const groups = spaces().map((w) => {
-      const ctxs = w.tabs
-        .map((ctx) => {
-          const mine = all.filter((a) => a.tab === ctx.id);
-          return { w, ctx, mine, team: teamOf(mine.map((a) => a.address)) };
-        })
-        .filter((c) => !f || [w.name, c.ctx.name, ...c.mine.map((a) => a.program?.name ?? "")].join(" ").toLowerCase().includes(f));
-      return { w, ctxs };
-    });
-    const busy = groups.filter((p) => p.w.status && p.ctxs.length);
-    const quiet = groups.filter((p) => !p.w.status && p.ctxs.length);
-    busy.sort((a, b) => (b.w.status === "blocked") - (a.w.status === "blocked"));
+    const groups = [], byKey = new Map(), loose = [];
+    for (const s of spaces()) {
+      const g = gitOf(s);
+      const mine = all.filter((a) => s.tabs.some((c) => c.id === a.tab));
+      const label = g?.common ? (g.linked ? (g.branch ?? "detached").split("/").pop() : g.branch ?? "detached") : s.name;
+      const text = [s.name, label, g?.branch ?? "", g?.repo ?? "", ...s.tabs.map((c) => c.name), ...mine.map((a) => a.program?.name ?? "")].join(" ").toLowerCase();
+      const r = { kind: "wt", s, g, label, mine, linked: Boolean(g?.linked), match: !f || text.includes(f) };
+      if (!g?.common) { loose.push(r); continue; }
+      const key = JSON.stringify([s.machine ?? null, g.common]);
+      let group = byKey.get(key);
+      if (!group) { group = { name: g.repo, rows: [] }; byKey.set(key, group); groups.push(group); }
+      group.rows.push(r);
+    }
+    for (const group of groups) {
+      group.rows.sort((a, b) => a.linked - b.linked);
+      group.lead = group.rows[0].s;
+      // A project's name matches all its worktrees.
+      const named = f && group.name.toLowerCase().includes(f);
+      group.rows = group.rows.filter((r) => named || r.match);
+      group.status = group.rows.some((r) => r.s.status === "blocked") ? "blocked" : group.rows.find((r) => r.s.status)?.s.status;
+    }
+    if (loose.some((r) => r.match)) groups.push({ name: "Workspaces", rows: loose.filter((r) => r.match), plain: true, status: loose.find((r) => r.match && r.s.status)?.s.status });
+    const shown = groups.filter((g) => g.rows.length);
+    const busy = shown.filter((g) => g.status);
+    const quiet = shown.filter((g) => !g.status);
+    busy.sort((a, b) => (b.status === "blocked") - (a.status === "blocked"));
     const out = [];
-    const add = (p) => {
-      out.push({ kind: "head", w: p.w });
-      for (const c of p.ctxs) out.push({ kind: "ctx", ...c });
+    const add = (g) => {
+      out.push({ kind: "head", name: g.name, lead: g.plain ? null : g.lead });
+      for (const r of g.rows) out.push(r);
     };
     busy.forEach(add);
     if (quiet.length) {
@@ -122,7 +139,11 @@ export default class Picker extends View {
       return;
     }
     this.close();
-    if (r.kind === "ctx") run("tab.select", { id: r.ctx.id });
+    if (r.kind === "wt") {
+      const needs = r.s.tabs.find((c) => c.status === "blocked");
+      if (needs) run("tab.select", { id: needs.id });
+      else run("space.select", { id: r.s.id });
+    }
     else if (r.kind === "new") run("tab.new");
     else if (r.kind === "space") run("space.new", { machine: r.machine ?? "" });
   }
@@ -137,13 +158,13 @@ export default class Picker extends View {
     const rows = this.rows();
     const pickable = rows.filter((r) => r.kind !== "head");
     // Opens on where you are.
-    if (this.at === null) this.at = Math.max(0, pickable.findIndex((r) => r.kind === "ctx" && r.w.active && r.ctx.active));
+    if (this.at === null) this.at = Math.max(0, pickable.findIndex((r) => r.kind === "wt" && r.s.active));
     this.at = Math.min(this.at, pickable.length - 1);
     const sel = pickable[this.at];
     // One continuous strip: each row (and the group title before it) at a fixed
     // y. Scrolling moves the strip only as far as it takes to keep the selected
     // row in view, so the arrows can't run the selection off the list.
-    const H = { head: 29, earlier: 35, new: 36, ctx: 32, space: 32 };
+    const H = { head: 29, earlier: 35, new: 36, wt: 32, space: 32 };
     const tops = [];
     let y = 0;
     rows.forEach((r) => { tops.push(y); y += H[r.kind] ?? 32; });
@@ -174,8 +195,8 @@ export default class Picker extends View {
           .text_size(11)
           .font_semibold()
           .text_color(t.dim)
-          .child(h_flex().size(18).rounded(5).bg(spaceColor(t, r.w)).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child(spaceAvatar(r.w.name)))
-          .child(r.w.name);
+          .when(Boolean(r.lead), (el) => el.child(h_flex().size(18).rounded(5).bg(spaceColor(t, r.lead)).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child(spaceAvatar(r.name))))
+          .child(r.name);
       }
       if (r.kind === "earlier") {
         return h_flex()
@@ -191,7 +212,7 @@ export default class Picker extends View {
           .when(r === sel, (el) => el.bg(t.hover).text_color(t.foreground))
           .hover((s) => s.bg(t.hover).text_color(t.foreground))
           .on_click((_e, cx) => this.go(r, cx))
-          .child(`earlier: ${r.count} quiet space${r.count > 1 ? "s" : ""} ${this.showEarlier ? "▴" : "▾"}`);
+          .child(`earlier: ${r.count} quiet project${r.count > 1 ? "s" : ""} ${this.showEarlier ? "▴" : "▾"}`);
       }
       const on = r === sel;
       if (r.kind === "new" || r.kind === "space") {
@@ -213,13 +234,14 @@ export default class Picker extends View {
           .child(div().w(12).child("+"))
           .child(label);
       }
-      const who = r.mine.map((a) => a.program?.name ?? "agent").join(" · ");
-      const here = r.w.active && r.ctx.active;
+      const who = [...new Set(r.mine.map((a) => a.program?.name ?? "agent"))].join(" · ");
+      const here = r.s.active;
+      const st = r.s.status;
       return h_flex()
-        .id(`pk-${r.ctx.id}`)
+        .id(`pk-${r.s.id}`)
         .mx(4)
         .px(10)
-.h(32)
+        .h(32)
         .rounded(7)
         .gap(10)
         .items_center()
@@ -227,11 +249,13 @@ export default class Picker extends View {
         .when(on, (el) => el.bg(t.hover))
         .hover((s) => s.bg(t.hover))
         .on_click(() => this.go(r))
-        .child(this.glyph(t, r.ctx.status))
-        .child(div().flex_1().truncate().text_color(t.foreground).when(here, (d) => d.font_semibold()).child(r.ctx.name))
-        .when(r.ctx.status === "blocked", (el) => el.child(div().text_size(11).text_color(t.blocked).child("needs you")))
-        .when(r.ctx.status === "done", (el) => el.child(div().text_size(11).text_color(t.done).child("finished")))
-        .child(div().text_size(11).text_color(t.dim).child(who + (r.team ? `  +${r.team}` : "")));
+        .child(this.glyph(t, st))
+        .when(r.kind === "wt" && Boolean(r.g?.common), (el) => el.child(svg("mods/workspace-chrome/git-branch.svg").size(12).flex_none().text_color(t.dim)))
+        .child(div().flex_1().truncate().text_color(t.foreground).when(here, (d) => d.font_semibold()).child(r.label))
+        .when(Boolean(r.s.machine), (el) => el.child(div().text_size(11).text_color(t.dim).child(r.s.machine)))
+        .when(st === "blocked", (el) => el.child(div().text_size(11).text_color(t.blocked).child("needs you")))
+        .when(st === "done", (el) => el.child(div().text_size(11).text_color(t.done).child("finished")))
+        .child(div().text_size(11).text_color(t.dim).child(who));
     };
 
     return v_flex()
@@ -247,12 +271,7 @@ export default class Picker extends View {
         if (k === "escape") return this.close();
         if (k === "down") this.at = (this.at + 1) % pickable.length;
         else if (k === "up") this.at = (this.at + pickable.length - 1) % pickable.length;
-        else if (k === "d" && e.modifiers.control) {
-          if (sel?.kind === "ctx") {
-            this.close();
-            run("tab.close", { id: sel.ctx.id });
-          }
-        } else return;
+        else return;
         cx.stop_propagation();
         cx.notify();
       })
