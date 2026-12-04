@@ -2,7 +2,7 @@
 import { div } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { agents, exec, home, layout, openOverlay, panes, run, spaces, theme, window, focused } from "herdr";
-import { chrome, gitFor, icon, leadPane, mark, place, programIcon, refreshGit, stop } from "./common.js";
+import { afterLights, chrome, iconButton, gitFor, icon, leadPane, mark, place, programIcon, refreshGit, stop } from "./common.js";
 import { tabLabel } from "./common.js";
 import { toggleSidebar } from "./side.js";
 
@@ -21,11 +21,7 @@ export function showPanel(child) {
 }
 export const hidePanel = () => run("layout.hide", { id: "panel" });
 
-function ghost(t, id, child, label, action, size = 26) {
-  return h_flex().id(id).h(size).min_w(size).px(size === 26 ? 0 : 8).gap(6).flex_none().items_center().justify_center().rounded(6)
-    .text_size(12.5).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer()
-    .when(Boolean(label), el => el.tooltip(label)).on_mouse_down("left", stop).on_click(action).child(child);
-}
+const ghost = iconButton;
 function outlined(t, id, children, action, tooltip) {
   return h_flex().id(id).h(26).px(9).gap(6).flex_none().items_center().rounded(6).border_1().border_color(t.border)
     .text_size(12.5).text_color(t.foreground).hover(s => s.bg(t.hover)).cursor_pointer()
@@ -62,15 +58,15 @@ export class Bar {
     const { open } = panelState();
     const cwd = this.cwd();
     const g = gitFor(cwd, space?.machine);
-    return h_flex().size_full().min_w(0).items_center().gap(8).pl(sidebarHidden && mac ? 80 : 12).pr(10).border_b(1).border_color(t.border)
-      .when(sidebarHidden, el => el.child(ghost(t, "show-sidebar", chrome("sidebar", 15), "Show sidebar", toggleSidebar)))
+    return h_flex().size_full().min_w(0).items_center().gap(6).pl(sidebarHidden && mac ? afterLights() : 7).pr(10).border_b(1).border_color(t.border)
+      .child(ghost(t, "toggle-sidebar", chrome("sidebar", 15), sidebarHidden ? "Show sidebar" : "Hide sidebar", toggleSidebar))
       .child(h_flex().min_w(0).flex_initial().gap(8).items_center()
         .child(div().min_w(0).truncate().text_size(13).text_color(t.foreground).child(tab ? tabLabel(tab, leadPane(tab.id, ps)) : "Herdr"))
         .when(Boolean(space), el => el.child(div().flex_none().text_size(13).text_color(t.dim).child(space.name)))
         .when(Boolean(g?.branch), el => el.child(h_flex().flex_none().gap(4).items_center().text_size(11.5).text_color(t.dim)
           .child(chrome("git-branch", 12)).child(g.branch)))
         .when(Boolean(space), el => el.child(ghost(t, "space-more", icon("more", 15), "Workspace actions",
-          () => openOverlay({ mod: "menu", kind: "popup", width: 220, at: "pointer", props: { tab: "space", target: { id: space.id } } }), 22))))
+          () => openOverlay({ mod: "ember-menu", kind: "popup", width: 220, at: "pointer", props: { tab: "space", target: { id: space.id } } })))))
       .child(div().flex_1())
       .when(Boolean(cwd) && !space?.machine, el => el.child(ghost(t, "open-folder", icon("folder-open", 15), "Open folder in Finder",
         () => exec(window()?.platform === "macos" ? "open" : "xdg-open", [cwd]))))
@@ -97,7 +93,7 @@ export class Bar {
         .on_hover((over, cx) => { if (over) this.hoverTab = c.id; else if (this.hoverTab === c.id) this.hoverTab = null; cx.notify(); })
         .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); if (e.click_count === 2) run("tab.rename", { id: c.id }); else run("tab.select", { id: c.id }); })
         .on_mouse_down("middle", (_e, cx) => { cx.stop_propagation(); run("tab.close", { id: c.id }); })
-        .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: space.id } } }); })
+        .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "ember-menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: space.id } } }); })
         .child(c.status && c.status !== "idle" ? mark(t, c.status, 11) : programIcon(lead?.program, 13, c.active ? t.foreground : t.muted) ?? icon("sparkle", 12))
         .child(div().min_w(0).truncate().child(name))
         .when(c.zoomed, el => el.child(div().text_size(10).text_color(t.accent).child("zoom")))
@@ -109,10 +105,10 @@ export class Bar {
     return h_flex().id("ptabs").size_full().min_w(0).items_center().px(6).gap(2).border_b(1).border_color(t.border)
       .on_scroll_wheel(e => { const y = e.delta_lines?.y ?? 0; if (y) run(y > 0 ? "tab.prev" : "tab.next"); })
       .child(h_flex().id("ptabs-scroll").min_w(0).flex_initial().gap(2).items_center().overflow_x_scroll().children(tabs.map(pill)))
-      .child(ghost(t, "tab-new", chrome("plus", 14), "New tab", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 }), 24))
+      .child(ghost(t, "tab-new", chrome("plus", 15), "New tab", () => openOverlay({ mod: "ember-new-menu", kind: "popup", width: 250, height: 512 })))
       .child(div().flex_1())
-      .child(ghost(t, "split-right", chrome("panel-right", 14), "Split right", () => run("pane.split", { direction: "right" }), 24))
-      .child(ghost(t, "split-down", chrome("panel-bottom", 14), "Split down", () => run("pane.split", { direction: "down" }), 24));
+      .child(ghost(t, "split-right", chrome("panel-right", 15), "Split right", () => run("pane.split", { direction: "right" })))
+      .child(ghost(t, "split-down", chrome("panel-bottom", 15), "Split down", () => run("pane.split", { direction: "down" })));
   }
 
   // [Files] [Changes]  ...  [hide panel]
@@ -151,7 +147,7 @@ export class Bar {
     const path = cwd && h && cwd.startsWith(h) ? "~" + cwd.slice(h.length) : cwd;
     return h_flex().size_full().min_w(0).items_center().px(8).gap(2).border_t(1).border_color(t.border).text_size(12).text_color(t.muted)
       .child(item("st-machine", [chrome(machine ? "server" : "monitor", 13), div().child(machine ?? "This computer")],
-        () => openOverlay({ mod: "sheet-side", kind: "popup", width: 220, height: 320, props: { menu: "machines" } }), "Machines"))
+        () => openOverlay({ mod: "ember-machines", kind: "popup", width: 220, height: 320, props: { menu: "machines" } }), "Machines"))
       .when(Boolean(g?.branch), el => el.child(sep()).child(item("st-branch", [
         chrome("git-branch", 13), div().child(g.branch),
         ...(g.ahead ? [div().text_color(t.dim).child(`↑${g.ahead}`)] : []),

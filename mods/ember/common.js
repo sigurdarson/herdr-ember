@@ -1,13 +1,22 @@
 // Shared bits for the Ember layout: icons, labels, dates, git status per folder.
 import { div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { exec, keys, panes, shared, window } from "herdr";
+import { exec, keys, layout, panes, settings, shared, window } from "herdr";
 
 export const icon = (name, size = 15) =>
   svg(name.includes("/") ? name : `mods/ember/icons/${name}.svg`).size(size).flex_none();
 export const chrome = (name, size = 15) => svg(`mods/workspace-chrome/${name}.svg`).size(size).flex_none();
 
 export const stop = (_e, cx) => cx.stop_propagation();
+
+// The one icon button: always square. 26px with a 15px icon in bars and footers,
+// 22px with a 13px icon inside list rows.
+export const ICON = 26, SMALL = 22;
+export function iconButton(t, id, glyph, label, action, size = ICON) {
+  return h_flex().id(id).size(size).flex_none().items_center().justify_center().rounded(size >= ICON ? 6 : 5)
+    .text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer()
+    .when(Boolean(label), el => el.tooltip(label)).on_mouse_down("left", stop).on_click(action).child(glyph);
+}
 
 // Same title rules as the shipped tab bar: a tab Herdr named follows its agent's live title.
 const clean = s => (s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").replace(/^\[ [!.] \] /, "").trim();
@@ -74,7 +83,8 @@ export function place(space, ps = panes()) {
 }
 
 export function shortcut(action) {
-  const k = keys().find(b => b.section === "global" && b.action === action)?.keys;
+  const all = keys();
+  const k = (all.find(b => b.section === "layout:ember" && b.action === action) ?? all.find(b => b.section === "global" && b.action === action))?.keys;
   if (!k) return "";
   const mac = window()?.platform === "macos";
   const map = mac ? { cmd: "⌘", ctrl: "⌃", alt: "⌥", shift: "⇧" } : { cmd: "Super+", ctrl: "Ctrl+", alt: "Alt+", shift: "Shift+" };
@@ -111,4 +121,12 @@ export async function refreshGit(cwd, on) {
   next.busy = false;
   next.at = Date.now();
   return next.value;
+}
+
+// Left edge for a 26px icon button (15px icon, so 5.5px inset) whose icon sits after the macOS window
+// buttons with the same gap as between the window edge and the red button. The window buttons are
+// native: they span about 50pt from traffic_lights[0] and don't follow zoom, while mod px do.
+export function afterLights() {
+  const x = layout()?.traffic_lights?.[0] ?? 14;
+  return Math.max(8, (x + 50 + x) / (settings().zoom || 1) - 5.5);
 }

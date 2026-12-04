@@ -152,7 +152,7 @@ export default class Changes extends View {
       this.context?.watch?.pending?.cancel();
       this.context = { key: next, on, dirtyAt: 0 }; this.root = null; this.files = []; this.open = null;
       this.setLines([]); this.message = ""; this.input.set_value(""); this.error = null; this.note = null; this.closed = false; this.limited = false;
-      this.loading = false;
+      this.loading = false; this.branch = this.base = null; this.commits = [];
     }
     // A load left behind in another folder (a slow git, a read that never ends) must not hold this one.
     const context = this.context;
@@ -178,7 +178,7 @@ export default class Changes extends View {
       try {
         const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd, on });
         if (!this.current(context)) return;
-        if (top.code !== 0) { this.root = null; this.files = []; this.setLines([]); this.open = null; this.error = "Not a git repository"; return; }
+        if (top.code !== 0) { this.root = null; this.files = []; this.setLines([]); this.open = null; this.error = "Not a git repository"; this.branch = this.base = null; this.commits = []; return; }
         const root = top.stdout.trim(), git = (args) => exec("git", [...READ, ...args], { cwd: root, on });
         this.watch(root, context, cx);
         const scan = await repoStatus(root, on, request, cx, () => this.context === context);
@@ -351,7 +351,7 @@ export default class Changes extends View {
         .child(div().text_size(11.5).text_color(t.ansi1).child(`-${del}`))
         .child(div().flex_1())
         .child(div().text_size(11).text_color(t.dim).child(`${this.files.length} file${this.files.length === 1 ? "" : "s"}`))
-        .child(div().id("changes-refresh").p(4).rounded(5).text_color(t.dim).cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground))
+        .child(h_flex().id("changes-refresh").size(22).flex_none().items_center().justify_center().rounded(5).text_color(t.dim).cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground))
           .tooltip("Refresh").on_click((_e, cx) => this.refresh(cx, true))
           .child(svg("mods/ember/icons/refresh.svg").size(13)))))
       // file list
@@ -363,8 +363,8 @@ export default class Changes extends View {
       // diff of the picked file
       .when(Boolean(this.open), el => el.child(h_flex().h(28).flex_none().px(12).gap(6).items_center().border_t(1).border_b(1).border_color(t.border)
           .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(this.open))
-          .child(div().id("diff-close").p(3).rounded(4).text_color(t.dim).cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground))
-            .tooltip("Close diff").on_click((_e, cx) => this.pick(this.open, cx)).child(svg("mods/workspace-chrome/x.svg").size(11))))
+          .child(h_flex().id("diff-close").size(22).flex_none().items_center().justify_center().rounded(5).text_color(t.dim).cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground))
+            .tooltip("Close diff").on_click((_e, cx) => this.pick(this.open, cx)).child(svg("mods/workspace-chrome/x.svg").size(13))))
         .child(div().flex_1().min_h(0).relative().font_family(settings().font_family ?? "JetBrains Mono").text_size(size)
           .child(div().id("changes-diff-x").size_full().overflow_x_scrollbar()
             .child(div().w_full().min_w(Math.max(300, this.longest * charWidth(size) + this.gutter(size) + 20)).h_full().child(v_virtual_list("changes-diff", this.rows.length, rowHeight(size), (i) => String(i),
